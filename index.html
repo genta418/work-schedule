@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>作業工程表</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- SheetJS (xlsx) for Excel export -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- html2canvas for Image Generation -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #f8fafc;
+      touch-action: manipulation;
+    }
+
+    /* Print styles */
+    @media print {
+      header, #tool-palette-card, .no-print, .fixed, #add-row-btn, button {
+        display: none !important;
+      }
+      body {
+        background-color: white !important;
+        padding-bottom: 0 !important;
+      }
+      main {
+        max-width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      .bg-white {
+        box-shadow: none !important;
+        border: none !important;
+      }
+      #table-scroll-container {
+        overflow: visible !important;
+      }
+      table {
+        min-width: 100% !important;
+      }
+    }
+
+    /* Prevent selection during fast tapping */
+    .no-select {
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    /* Custom scrollbar for timeline horizontal scrolling */
+    .custom-scrollbar::-webkit-scrollbar {
+      height: 8px;
+      width: 8px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track {
+      background: #f1f5f9;
+      border-radius: 4px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 4px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* Time cell pulse on select */
+    .cell-active-bounce {
+      animation: pop 0.15s ease-out;
+    }
+    @keyframes pop {
+      0% { transform: scale(0.92); }
+      50% { transform: scale(1.05); }
+      100% { transform: scale(1); }
+    }
+
+    /* Mobile Touch Optimization */
+    .touch-draw-area {
+      touch-action: none;
+    }
+    /* Draw mode: disable touch action inside slots to allow drag drawing */
+    .touch-draw-area .schedule-slot-cell {
+      touch-action: none;
+    }
+    .touch-scroll-area {
+      touch-action: pan-x pan-y;
+    }
+    /* Scroll mode: enable standard touch actions on slots to allow scrolling */
+    .touch-scroll-area .schedule-slot-cell {
+      touch-action: auto;
+    }
+    .safe-bottom-padding {
+      padding-bottom: 5rem;
+    }
+    /* Hide scrollbar for Action Buttons scroll container */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    /* Prevent iOS date input text vertical clipping */
+    input[type="date"]::-webkit-date-and-time-value {
+      min-height: 1.5em;
+      text-align: left;
+    }
+    /* Ensure consistent min-height for inputs on iOS */
+    input[type="date"], input[type="text"] {
+      min-height: 42px;
+    }
+  </style>
+</head>
+<body class="text-slate-800 min-h-screen safe-bottom-padding">
+
+  <!-- Top Navigation / Header -->
+  <header class="bg-slate-900 text-white relative md:sticky top-0 z-30 shadow-md">
+    <div class="max-w-7xl mx-auto px-4 py-3 sm:px-6 flex flex-wrap items-center justify-between gap-3 overflow-hidden">
+      <div class="flex items-center gap-2.5 shrink-0">
+        <div class="bg-amber-500 p-2 rounded-xl text-slate-900 font-bold">
+          <i data-lucide="layers" class="w-6 h-6"></i>
+        </div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-bold leading-tight">作業工程表</h1>
+          <p class="text-xs text-slate-400">8:00〜19:00 タイムスケジュール管理</p>
+        </div>
+      </div>
+
+      <!-- Action Buttons (Scrollable horizontally on mobile without wrapping) -->
+      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar py-1 max-w-full shrink-0">
+        <button id="reset-btn" class="no-print flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-slate-300 text-sm font-medium rounded-xl border border-slate-700 transition shrink-0">
+          <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">リセット</span>
+        </button>
+
+        <!-- Share Options Dropdown/Buttons -->
+        <button id="copy-text-btn" class="no-print flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white text-sm font-semibold rounded-xl shadow-md transition shrink-0" title="LINEやメール送信用にテキストコピー">
+          <i data-lucide="copy" class="w-4 h-4"></i>
+          <span>テキスト共有</span>
+        </button>
+
+        <button id="export-img-btn" class="no-print flex items-center gap-1.5 px-3 py-2 bg-purple-600 hover:bg-purple-500 active:bg-purple-700 text-white text-sm font-semibold rounded-xl shadow-md transition shrink-0" title="画像(PNG)で保存・送信">
+          <i data-lucide="image" class="w-4 h-4"></i>
+          <span>画像保存</span>
+        </button>
+
+        <button id="print-btn" class="no-print flex items-center gap-1.5 px-3 py-2 bg-slate-700 hover:bg-slate-600 text-white text-sm font-semibold rounded-xl transition shrink-0" title="印刷またはPDF保存">
+          <i data-lucide="printer" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">印刷/PDF</span>
+        </button>
+
+        <button id="export-excel-btn" class="no-print flex items-center gap-2 px-3 py-2 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white text-sm font-bold rounded-xl shadow-md transition shrink-0">
+          <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Excel</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-7xl mx-auto px-3 sm:px-6 mt-4">
+
+    <!-- Date & Field Info Form -->
+    <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 mb-5">
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">作業日付</label>
+          <input type="date" id="work-date" class="w-full pl-3 pr-2 py-2 min-h-[42px] bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">現場名</label>
+          <input type="text" id="site-name" placeholder="例: A工区 1Fホール" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+        </div>
+        <div class="sm:col-span-2 md:col-span-1">
+          <label class="block text-xs font-semibold text-slate-500 mb-1">作成者</label>
+          <input type="text" id="worker-name" placeholder="例: 山田太郎" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+        </div>
+      </div>
+    </div>
+
+    <!-- Tool Palette Selection (選択モード) -->
+    <div id="tool-palette-card" class="bg-white rounded-2xl p-3 sm:p-4 shadow-sm border border-slate-200 mb-5 transition-all">
+      <div class="flex items-center justify-between mb-3">
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+          <i data-lucide="mouse-pointer" class="w-4 h-4 text-amber-500"></i>
+          ステップ1: 使用する機械・工程をタップして選択
+        </span>
+        <button id="toggle-palette-btn" class="text-xs font-semibold text-amber-600 hover:text-amber-700 bg-amber-50 px-2 py-1 rounded-lg transition sm:hidden">
+          閉じる
+        </button>
+      </div>
+
+      <!-- Quick Scroll Bar for Mobile Tools -->
+      <div class="block sm:hidden overflow-x-auto custom-scrollbar mb-3 pb-2 -mx-1 px-1">
+        <div class="flex items-center gap-2 w-max text-xs font-semibold">
+          <span class="text-[10px] text-slate-400 font-bold px-1">横スクロール可→</span>
+        </div>
+      </div>
+
+      <!-- Category 1: 下地処理 -->
+      <div class="mb-3">
+        <span class="text-[11px] font-bold text-slate-500 block mb-1.5">【下地処理】</span>
+        <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 gap-1.5 sm:gap-2 no-select">
+          <button data-tool="cup" class="tool-select-btn active-tool relative flex items-center justify-center gap-1 p-2 min-h-[42px] rounded-xl font-bold border-2 transition-all shadow-sm bg-amber-500 text-white border-amber-600 ring-2 ring-amber-400 ring-offset-1 text-xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-white/40 border border-white shrink-0"></span>
+            <span>カップ</span>
+          </button>
+          <button data-tool="cm6" class="tool-select-btn relative flex items-center justify-center gap-1 p-2 min-h-[42px] rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-blue-500 shrink-0"></span>
+            <span>CM-6</span>
+          </button>
+          <button data-tool="pick" class="tool-select-btn relative flex items-center justify-center gap-1.5 p-2 rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"></span>
+            <span>ピック</span>
+          </button>
+          <button data-tool="f22" class="tool-select-btn relative flex items-center justify-center gap-1.5 p-2 rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-purple-500 shrink-0"></span>
+            <span>F-22</span>
+          </button>
+          <button data-tool="dhg" class="tool-select-btn relative flex items-center justify-center gap-1.5 p-2 rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-indigo-500 shrink-0"></span>
+            <span>DHG</span>
+          </button>
+          <button data-tool="g50" class="tool-select-btn relative flex items-center justify-center gap-1.5 p-2 rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-cyan-500 shrink-0"></span>
+            <span>G-50</span>
+          </button>
+          <button data-tool="t5" class="tool-select-btn relative flex items-center justify-center gap-1.5 p-2 rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-teal-500 shrink-0"></span>
+            <span>T5</span>
+          </button>
+          <button data-tool="d8" class="tool-select-btn relative flex items-center justify-center gap-1.5 p-2 rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-sky-500 shrink-0"></span>
+            <span>D8</span>
+          </button>
+          <button data-tool="powerful_pecker" class="tool-select-btn relative flex items-center justify-center gap-1.5 p-2 rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-red-500 shrink-0"></span>
+            <span>パワフルペッカー</span>
+          </button>
+          <button data-tool="fg220" class="tool-select-btn relative flex items-center justify-center gap-1.5 p-2 rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-violet-500 shrink-0"></span>
+            <span>FG-220</span>
+          </button>
+          <button data-tool="htc500" class="tool-select-btn relative flex items-center justify-center gap-1.5 p-2 rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-fuchsia-500 shrink-0"></span>
+            <span>HTC-500</span>
+          </button>
+          <button data-tool="k30" class="tool-select-btn relative flex items-center justify-center gap-1.5 p-2 rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-pink-500 shrink-0"></span>
+            <span>K-30</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Category 2: 準備・共通, 塗床 & 消去 -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <span class="text-[11px] font-bold text-slate-500 block mb-1.5">【準備・共通】</span>
+          <div class="grid grid-cols-4 gap-1.5 sm:gap-2 no-select">
+            <button data-tool="hannyu" class="tool-select-btn relative flex items-center justify-center gap-1 p-2 min-h-[42px] rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+              <span class="w-2.5 h-2.5 rounded-full bg-blue-600 shrink-0"></span>
+              <span>搬入</span>
+            </button>
+            <button data-tool="yojo" class="tool-select-btn relative flex items-center justify-center gap-1 p-2 min-h-[42px] rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-600 shrink-0"></span>
+              <span>養生</span>
+            </button>
+            <button data-tool="hanshutsu" class="tool-select-btn relative flex items-center justify-center gap-1 p-2 min-h-[42px] rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+              <span class="w-2.5 h-2.5 rounded-full bg-slate-600 shrink-0"></span>
+              <span>搬出</span>
+            </button>
+            <button data-tool="seiso" class="tool-select-btn relative flex items-center justify-center gap-1 p-2 min-h-[42px] rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+              <span class="w-2.5 h-2.5 rounded-full bg-yellow-600 shrink-0"></span>
+              <span>清掃</span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <span class="text-[11px] font-bold text-slate-500 block mb-1.5">【塗床】</span>
+          <div class="grid grid-cols-4 gap-1.5 sm:gap-2 no-select">
+            <button data-tool="netaba" class="tool-select-btn relative flex items-center justify-center gap-1 p-2 min-h-[42px] rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+              <span class="w-2.5 h-2.5 rounded-full bg-orange-600 shrink-0"></span>
+              <span>ネタ場</span>
+            </button>
+            <button data-tool="pate" class="tool-select-btn relative flex items-center justify-center gap-1 p-2 min-h-[42px] rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+              <span class="w-2.5 h-2.5 rounded-full bg-lime-600 shrink-0"></span>
+              <span>パテ処理</span>
+            </button>
+            <button data-tool="kote" class="tool-select-btn relative flex items-center justify-center gap-1 p-2 min-h-[42px] rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+              <span class="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0"></span>
+              <span>コテ仕上げ</span>
+            </button>
+            <button data-tool="roller" class="tool-select-btn relative flex items-center justify-center gap-1 p-2 min-h-[42px] rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 text-xs">
+              <span class="w-2.5 h-2.5 rounded-full bg-pink-600 shrink-0"></span>
+              <span>ローラー色上げ</span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <span class="text-[11px] font-bold text-slate-500 block mb-1.5">【操作】</span>
+          <div class="no-select">
+            <button data-tool="clear" class="tool-select-btn w-full relative flex items-center justify-center gap-2 p-2 min-h-[42px] rounded-xl font-bold border-2 transition-all shadow-sm bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200 text-xs">
+              <i data-lucide="eraser" class="w-4 h-4 text-slate-400"></i>
+              <span>【消去】</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Schedule Timeline Table -->
+    <div id="schedule-capture-area" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden mb-6 p-2 sm:p-4">
+      <div class="p-3 sm:p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 no-print">
+        <div class="flex items-center gap-2">
+          <i data-lucide="clock" class="w-5 h-5 text-amber-500 shrink-0"></i>
+          <h2 class="font-bold text-slate-800 text-xs sm:text-sm">ステップ2: 時間割（8:00〜19:00）に入力</h2>
+        </div>
+        <!-- Mode Switcher Pill for Mobile -->
+        <div class="flex items-center gap-1 bg-slate-200 p-0.5 rounded-xl text-xs font-bold">
+          <button id="mode-draw-btn" class="px-2.5 py-1 rounded-lg bg-amber-500 text-white shadow-xs transition flex items-center gap-1">
+            <i data-lucide="pen-tool" class="w-3.5 h-3.5"></i>
+            <span>入力</span>
+          </button>
+          <button id="mode-scroll-btn" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition flex items-center gap-1">
+            <i data-lucide="move" class="w-3.5 h-3.5"></i>
+            <span>移動</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Horizontal Scrollable Container -->
+      <div class="overflow-x-auto custom-scrollbar no-select touch-scroll-area" id="table-scroll-container">
+        <table class="w-full text-center border-collapse min-w-[960px]" id="schedule-table">
+          <thead>
+            <!-- Time Header Line (8:00 to 19:00) -->
+            <tr class="bg-slate-100 border-b border-slate-200 text-xs font-semibold text-slate-600">
+              <th class="p-2.5 text-left w-32 min-w-[120px] bg-slate-200 sticky left-0 z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">
+                作業者名
+              </th>
+              <!-- 22 slots: 8:00 to 18:30 (spanning till 19:00) -->
+              <th class="p-2 border-r border-slate-200 min-w-[48px]" colspan="2">8:00</th>
+              <th class="p-2 border-r border-slate-200 min-w-[48px]" colspan="2">9:00</th>
+              <th class="p-2 border-r border-slate-200 min-w-[48px]" colspan="2">10:00</th>
+              <th class="p-2 border-r border-slate-200 min-w-[48px]" colspan="2">11:00</th>
+              <th class="p-2 border-r border-slate-200 min-w-[48px]" colspan="2">12:00</th>
+              <th class="p-2 border-r border-slate-200 min-w-[48px]" colspan="2">13:00</th>
+              <th class="p-2 border-r border-slate-200 min-w-[48px]" colspan="2">14:00</th>
+              <th class="p-2 border-r border-slate-200 min-w-[48px]" colspan="2">15:00</th>
+              <th class="p-2 border-r border-slate-200 min-w-[48px]" colspan="2">16:00</th>
+              <th class="p-2 border-r border-slate-200 min-w-[48px]" colspan="2">17:00</th>
+              <th class="p-2 border-r border-slate-200 min-w-[48px]" colspan="2">18:00</th>
+            </tr>
+            <!-- 30min subdivision row -->
+            <tr class="bg-slate-50 border-b border-slate-200 text-[10px] text-slate-500">
+              <th class="p-1 sticky left-0 z-20 bg-slate-100 border-r border-slate-200 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">
+                (30分単位)
+              </th>
+              <!-- 8:00 - 19:00 (22 Slots) -->
+              <th class="p-1 border-r border-slate-200 font-normal">00</th>
+              <th class="p-1 border-r border-slate-300 font-normal">30</th>
+              <th class="p-1 border-r border-slate-200 font-normal">00</th>
+              <th class="p-1 border-r border-slate-300 font-normal">30</th>
+              <th class="p-1 border-r border-slate-200 font-normal">00</th>
+              <th class="p-1 border-r border-slate-300 font-normal">30</th>
+              <th class="p-1 border-r border-slate-200 font-normal">00</th>
+              <th class="p-1 border-r border-slate-300 font-normal">30</th>
+              <th class="p-1 border-r border-slate-200 font-normal">00</th>
+              <th class="p-1 border-r border-slate-300 font-normal">30</th>
+              <th class="p-1 border-r border-slate-200 font-normal">00</th>
+              <th class="p-1 border-r border-slate-300 font-normal">30</th>
+              <th class="p-1 border-r border-slate-200 font-normal">00</th>
+              <th class="p-1 border-r border-slate-300 font-normal">30</th>
+              <th class="p-1 border-r border-slate-200 font-normal">00</th>
+              <th class="p-1 border-r border-slate-300 font-normal">30</th>
+              <th class="p-1 border-r border-slate-200 font-normal">00</th>
+              <th class="p-1 border-r border-slate-300 font-normal">30</th>
+              <th class="p-1 border-r border-slate-200 font-normal">00</th>
+              <th class="p-1 border-r border-slate-300 font-normal">30</th>
+              <th class="p-1 border-r border-slate-200 font-normal">00</th>
+              <th class="p-1 border-r border-slate-300 font-normal">30</th>
+            </tr>
+          </thead>
+          <tbody id="schedule-body">
+            <!-- Rows generated dynamically -->
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Add Row Control -->
+      <div class="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between no-print">
+        <button id="add-row-btn" class="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-lg border border-slate-300 shadow-sm transition">
+          <i data-lucide="plus" class="w-4 h-4 text-amber-500"></i>
+          <span>作業行を追加</span>
+        </button>
+        <span class="text-xs text-slate-400">マス目をドラッグ/指でなぞると連続入力できます</span>
+      </div>
+    </div>
+
+    <!-- Dynamic Summary Cards Grid -->
+    <div class="mb-8">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1">
+        <i data-lucide="bar-chart-2" class="w-4 h-4 text-amber-500"></i>
+        合計稼働時間 集計
+      </h3>
+      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-3" id="summary-container">
+        <!-- Summary cards generated dynamically -->
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Sticky Bottom Bar for Mobile Ergonomics -->
+  <div class="fixed bottom-0 left-0 right-0 bg-slate-900/95 backdrop-blur-md text-white border-t border-slate-800 p-2.5 z-40 shadow-2xl">
+    <div class="max-w-7xl mx-auto flex items-center justify-between gap-2 px-2">
+      <!-- Active Tool Badge Indicator -->
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="text-[10px] text-slate-400 font-bold shrink-0 hidden sm:inline">選択中:</span>
+        <div id="sticky-active-badge" class="px-3 py-1.5 rounded-xl font-extrabold text-xs flex items-center gap-1.5 bg-amber-500 text-white shadow-sm truncate">
+          <span id="sticky-badge-dot" class="w-2.5 h-2.5 rounded-full bg-white shrink-0"></span>
+          <span id="sticky-badge-text" class="truncate">カップ</span>
+        </div>
+      </div>
+
+      <!-- Quick Actions on Bottom Bar -->
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="sticky-toggle-palette" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-xs font-bold rounded-xl border border-slate-700 transition flex items-center gap-1.5">
+          <i data-lucide="grid" class="w-4 h-4 text-amber-400"></i>
+          <span>工具一覧</span>
+        </button>
+        <button id="sticky-mode-toggle" class="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-slate-900 font-bold text-xs rounded-xl transition flex items-center gap-1">
+          <i data-lucide="touch-pointer" class="w-4 h-4"></i>
+          <span id="sticky-mode-text">入力モード</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-message" class="fixed bottom-20 left-1/2 -translate-x-1/2 bg-slate-900/90 text-white px-4 py-2.5 rounded-2xl shadow-2xl text-xs font-bold z-50 transition-all opacity-0 pointer-events-none flex items-center gap-2 border border-slate-700">
+    <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
+    <span id="toast-text">メッセージ</span>
+  </div>
+
+  <script>
+    // App State Constants
+    const TIME_SLOTS = [
+      "08:00", "08:30", "09:00", "09:30", "10:00", "10:30",
+      "11:00", "11:30", "12:00", "12:30", "13:00", "13:30",
+      "14:00", "14:30", "15:00", "15:30", "16:00", "16:30",
+      "17:00", "17:30", "18:00", "18:30"
+    ];
+
+    const WORKERS = [
+      "菅野允大", "平雅人", "中野賢一", "早坂豊",
+      "滝田康修", "古里佑太", "奥田柊冴", "サンディパ",
+      "清水誠", "ファクティア", "早川福忠", "常務", "畠山龍", "菅原源太"
+    ];
+
+    // Complete TOOL_CONFIG mapping with fallbacks
+    const TOOL_CONFIG = {
+      '': { name: '未入力', label: '', bgClass: 'bg-transparent', textClass: '', borderClass: 'border-transparent', hexColor: 'cbd5e1' },
+      'clear': { name: '消去', label: '', bgClass: 'bg-transparent', textClass: '', borderClass: 'border-transparent', hexColor: 'cbd5e1' },
+      'cup': { name: 'カップ', label: 'カップ', bgClass: 'bg-amber-500 text-white', textClass: 'text-white', borderClass: 'border-amber-600', hexColor: 'f59e0b' },
+      'cm6': { name: 'CM-6', label: 'CM-6', bgClass: 'bg-blue-500 text-white', textClass: 'text-white', borderClass: 'border-blue-600', hexColor: '3b82f6' },
+      'pick': { name: 'ピック', label: 'ピック', bgClass: 'bg-emerald-500 text-white', textClass: 'text-white', borderClass: 'border-emerald-600', hexColor: '10b981' },
+      'f22': { name: 'F-22', label: 'F-22', bgClass: 'bg-purple-500 text-white', textClass: 'text-white', borderClass: 'border-purple-600', hexColor: 'a855f7' },
+      'dhg': { name: 'DHG', label: 'DHG', bgClass: 'bg-indigo-500 text-white', textClass: 'text-white', borderClass: 'border-indigo-600', hexColor: '6366f1' },
+      'g50': { name: 'G-50', label: 'G-50', bgClass: 'bg-cyan-500 text-white', textClass: 'text-white', borderClass: 'border-cyan-600', hexColor: '06b6d4' },
+      't5': { name: 'T5', label: 'T5', bgClass: 'bg-teal-500 text-white', textClass: 'text-white', borderClass: 'border-teal-600', hexColor: '14b8a6' },
+      'd8': { name: 'D8', label: 'D8', bgClass: 'bg-sky-500 text-white', textClass: 'text-white', borderClass: 'border-sky-600', hexColor: '0ea5e9' },
+      'powerful_pecker': { name: 'パワフルペッカー', label: 'ペッカー', bgClass: 'bg-red-500 text-white', textClass: 'text-white', borderClass: 'border-red-600', hexColor: 'ef4444' },
+      'fg220': { name: 'FG-220', label: 'FG220', bgClass: 'bg-violet-500 text-white', textClass: 'text-white', borderClass: 'border-violet-600', hexColor: '8b5cf6' },
+      'htc500': { name: 'HTC-500', label: 'HTC500', bgClass: 'bg-fuchsia-500 text-white', textClass: 'text-white', borderClass: 'border-fuchsia-600', hexColor: 'd946ef' },
+      'k30': { name: 'K-30', label: 'K-30', bgClass: 'bg-pink-500 text-white', textClass: 'text-white', borderClass: 'border-pink-600', hexColor: 'ec4899' },
+      'hannyu': { name: '搬入', label: '搬入', bgClass: 'bg-blue-600 text-white', textClass: 'text-white', borderClass: 'border-blue-700', hexColor: '2563eb' },
+      'yojo': { name: '養生', label: '養生', bgClass: 'bg-emerald-600 text-white', textClass: 'text-white', borderClass: 'border-emerald-700', hexColor: '059669' },
+      'hanshutsu': { name: '搬出', label: '搬出', bgClass: 'bg-slate-600 text-white', textClass: 'text-white', borderClass: 'border-slate-700', hexColor: '475569' },
+      'seiso': { name: '清掃', label: '清掃', bgClass: 'bg-yellow-600 text-white', textClass: 'text-white', borderClass: 'border-yellow-700', hexColor: 'ca8a04' },
+      'netaba': { name: 'ネタ場', label: 'ネタ場', bgClass: 'bg-orange-600 text-white', textClass: 'text-white', borderClass: 'border-orange-700', hexColor: 'ea580c' },
+      'pate': { name: 'パテ処理', label: 'パテ', bgClass: 'bg-lime-600 text-white', textClass: 'text-white', borderClass: 'border-lime-700', hexColor: '65a30d' },
+      'kote': { name: 'コテ仕上げ', label: 'コテ', bgClass: 'bg-rose-500 text-white', textClass: 'text-white', borderClass: 'border-rose-600', hexColor: 'f43f5e' },
+      'roller': { name: 'ローラー色上げ', label: 'ローラー', bgClass: 'bg-pink-600 text-white', textClass: 'text-white', borderClass: 'border-pink-700', hexColor: 'db2777' }
+    };
+
+    // Safe Tool Config Helper to prevent undefined property errors
+    function getToolConfig(key) {
+      return TOOL_CONFIG[key] || TOOL_CONFIG[''] || { name: '未入力', label: '', bgClass: 'bg-transparent', textClass: '', borderClass: 'border-transparent', hexColor: 'cbd5e1' };
+    }
+
+    // Helper to sanitize filenames by removing OS-forbidden characters
+    function sanitizeFileName(name) {
+      return (name || '').replace(/[\\/:*?"<>|]/g, '_');
+    }
+
+    // Clipboard copy helper using Modern API with fallback
+    async function copyToClipboard(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (err) {
+          console.warn('navigator.clipboard.writeText failed, using fallback...', err);
+        }
+      }
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        return true;
+      } catch (err) {
+        console.error('Fallback copy failed', err);
+        return false;
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+
+    let selectedTool = 'cup'; // Default tool
+    let isDragging = false;
+    let strokeTool = '';
+    let mobileInteractionMode = 'draw'; // 'draw' or 'scroll'
+
+    // Date setup
+    const today = new Date().toISOString().split('T')[0];
+
+    // Load initial rows state safely
+    let rows = JSON.parse(localStorage.getItem('floor_schedule_rows')) || [
+      { id: '1', title: '菅野允大', slots: Array(22).fill('') },
+      { id: '2', title: '中野賢一', slots: Array(22).fill('') },
+      { id: '3', title: '平雅人', slots: Array(22).fill('') }
+    ];
+
+    // Ensure loaded rows match current slot count (22 slots)
+    rows.forEach(r => {
+      if (!r.slots || r.slots.length < 22) {
+        while (r.slots.length < 22) r.slots.push('');
+      } else if (r.slots.length > 22) {
+        r.slots = r.slots.slice(0, 22);
+      }
+    });
+
+    // DOM Elements
+    const workDateInput = document.getElementById('work-date');
+    const siteNameInput = document.getElementById('site-name');
+    const workerNameInput = document.getElementById('worker-name');
+    const scheduleBody = document.getElementById('schedule-body');
+    const addRowBtn = document.getElementById('add-row-btn');
+    const exportExcelBtn = document.getElementById('export-excel-btn');
+    const exportImgBtn = document.getElementById('export-img-btn');
+    const copyTextBtn = document.getElementById('copy-text-btn');
+    const printBtn = document.getElementById('print-btn');
+    const resetBtn = document.getElementById('reset-btn');
+    const toolSelectBtns = document.querySelectorAll('.tool-select-btn');
+    const tableScrollContainer = document.getElementById('table-scroll-container');
+    const toastEl = document.getElementById('toast-message');
+    const toastTextEl = document.getElementById('toast-text');
+    const toolPaletteCard = document.getElementById('tool-palette-card');
+    const togglePaletteBtn = document.getElementById('toggle-palette-btn');
+    const modeDrawBtn = document.getElementById('mode-draw-btn');
+    const modeScrollBtn = document.getElementById('mode-scroll-btn');
+    const stickyActiveBadge = document.getElementById('sticky-active-badge');
+    const stickyBadgeText = document.getElementById('sticky-badge-text');
+    const stickyTogglePalette = document.getElementById('sticky-toggle-palette');
+    const stickyModeToggle = document.getElementById('sticky-mode-toggle');
+    const stickyModeText = document.getElementById('sticky-mode-text');
+
+    // Save Data to Local Storage
+    function saveData() {
+      localStorage.setItem('floor_schedule_rows', JSON.stringify(rows));
+      if (workDateInput) localStorage.setItem('floor_schedule_date', workDateInput.value);
+      if (siteNameInput) localStorage.setItem('floor_schedule_site', siteNameInput.value);
+      if (workerNameInput) localStorage.setItem('floor_schedule_worker', workerNameInput.value);
+    }
+
+    function showToast(message) {
+      if (!toastEl || !toastTextEl) return;
+      toastTextEl.textContent = message;
+      toastEl.classList.remove('opacity-0', 'pointer-events-none');
+      setTimeout(() => {
+        toastEl.classList.add('opacity-0', 'pointer-events-none');
+      }, 3000);
+    }
+
+    window.setWorkerManualMode = function(rowIndex, isManual) {
+      rows[rowIndex].isManual = isManual;
+      if (!isManual) {
+        rows[rowIndex].title = '';
+      }
+      saveData();
+      renderTable();
+
+      // Focus input automatically if switched to manual
+      if (isManual) {
+        setTimeout(() => {
+          const input = document.getElementById(`worker-input-${rowIndex}`);
+          if (input) input.focus();
+        }, 50);
+      }
+    };
+
+    window.handleWorkerSelectChange = function(rowIndex, val) {
+      if (val === '__manual__') {
+        window.setWorkerManualMode(rowIndex, true);
+      } else {
+        rows[rowIndex].isManual = false;
+        rows[rowIndex].title = val;
+        saveData();
+        renderTable();
+      }
+    };
+
+    function renderTable() {
+      if (!scheduleBody) return;
+      scheduleBody.innerHTML = '';
+
+      rows.forEach((row, rowIndex) => {
+        const tr = document.createElement('tr');
+        tr.className = "border-b border-slate-200 hover:bg-slate-50/50 transition";
+
+        // Row Header
+        const tdHeader = document.createElement('td');
+        tdHeader.className = "p-2 sticky left-0 z-20 bg-white border-r border-slate-200 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)] overflow-visible worker-header-td";
+        
+        const isManual = row.isManual || (!WORKERS.includes(row.title) && row.title);
+
+        if (isManual) {
+          tdHeader.innerHTML = `
+            <div class="flex items-center justify-between gap-1">
+              <input 
+                type="text" 
+                id="worker-input-${rowIndex}"
+                value="${escapeHtml(row.title)}" 
+                oninput="updateRowTitle(${rowIndex}, this.value)"
+                placeholder="直接入力..." 
+                class="w-full text-xs font-bold text-slate-800 bg-white p-1.5 rounded-lg outline-none border border-slate-200 focus:border-amber-400 transition"
+              >
+              <button 
+                type="button"
+                onclick="setWorkerManualMode(${rowIndex}, false)"
+                class="text-slate-400 hover:text-amber-500 p-1 rounded-lg transition shrink-0"
+                title="リスト選択に戻る"
+              >
+                <i data-lucide="list" class="w-3.5 h-3.5"></i>
+              </button>
+              <button onclick="deleteRow(${rowIndex})" class="text-slate-300 hover:text-red-500 p-1 rounded-lg transition shrink-0" title="行を削除">
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          `;
+        } else {
+          tdHeader.innerHTML = `
+            <div class="flex items-center justify-between gap-1">
+              <select 
+                id="worker-select-${rowIndex}"
+                onchange="handleWorkerSelectChange(${rowIndex}, this.value)"
+                class="w-full text-xs font-bold text-slate-800 bg-transparent hover:bg-slate-50 focus:bg-white p-1.5 rounded-lg outline-none border border-slate-200 focus:border-amber-400 transition cursor-pointer"
+              >
+                <option value="">-- 選択 --</option>
+                ${WORKERS.map(w => `
+                  <option value="${w}" ${row.title === w ? 'selected' : ''}>${w}</option>
+                `).join('')}
+                <option value="__manual__">直接入力...</option>
+              </select>
+              <button onclick="deleteRow(${rowIndex})" class="text-slate-300 hover:text-red-500 p-1 rounded-lg transition shrink-0" title="行を削除">
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          `;
+        }
+        tr.appendChild(tdHeader);
+
+        // Time slots (22 columns)
+        row.slots.forEach((slotVal, slotIndex) => {
+          const td = document.createElement('td');
+          const isHourBorder = slotIndex % 2 === 1;
+          
+          // touch-none is managed dynamically via parent .touch-draw-area class in CSS
+          td.className = `p-1 h-14 border-r ${isHourBorder ? 'border-slate-300' : 'border-slate-100'} cursor-pointer select-none schedule-slot-cell`;
+          td.dataset.row = rowIndex;
+          td.dataset.slot = slotIndex;
+
+          const toolConfig = getToolConfig(slotVal);
+          
+          const badge = document.createElement('div');
+          badge.className = `w-full h-full rounded-lg text-[10px] sm:text-xs font-bold flex items-center justify-center transition-transform ${toolConfig.bgClass} ${toolConfig.textClass} ${slotVal ? 'shadow-xs border ' + toolConfig.borderClass : 'hover:bg-slate-100'}`;
+          badge.textContent = toolConfig.label;
+
+          td.addEventListener('mousedown', (e) => {
+            if (mobileInteractionMode === 'scroll') return;
+            e.preventDefault();
+            startDrag(rowIndex, slotIndex);
+          });
+
+          td.addEventListener('mouseenter', () => {
+            if (isDragging && mobileInteractionMode === 'draw') {
+              applyCellFill(rowIndex, slotIndex);
+            }
+          });
+
+          td.addEventListener('touchstart', (e) => {
+            if (mobileInteractionMode === 'scroll') return;
+            if (e.cancelable) e.preventDefault();
+            startDrag(rowIndex, slotIndex);
+          }, { passive: false });
+
+          td.appendChild(badge);
+          tr.appendChild(td);
+        });
+
+        scheduleBody.appendChild(tr);
+      });
+
+      if (window.lucide) lucide.createIcons();
+      updateSummary();
+      updateStickyToolDisplay();
+    }
+
+    function applyCellFill(rowIndex, slotIndex) {
+      if (!rows[rowIndex]) return;
+      if (rows[rowIndex].slots[slotIndex] === strokeTool) return;
+      rows[rowIndex].slots[slotIndex] = strokeTool;
+
+      const cell = document.querySelector(`.schedule-slot-cell[data-row="${rowIndex}"][data-slot="${slotIndex}"]`);
+      if (cell) {
+        const toolConfig = getToolConfig(strokeTool);
+        const badge = cell.querySelector('div');
+        if (badge) {
+          badge.className = `w-full h-full rounded-lg text-[10px] sm:text-xs font-bold flex items-center justify-center transition-transform cell-active-bounce ${toolConfig.bgClass} ${toolConfig.textClass} ${strokeTool ? 'shadow-xs border ' + toolConfig.borderClass : 'hover:bg-slate-100'}`;
+          badge.textContent = toolConfig.label;
+        }
+      }
+    }
+
+    function startDrag(rowIndex, slotIndex) {
+      if (mobileInteractionMode === 'scroll') return;
+      isDragging = true;
+      const current = rows[rowIndex].slots[slotIndex];
+      if (selectedTool === 'clear') {
+        strokeTool = '';
+      } else {
+        strokeTool = (current === selectedTool) ? '' : selectedTool;
+      }
+      applyCellFill(rowIndex, slotIndex);
+    }
+
+    function stopDrag() {
+      if (isDragging) {
+        isDragging = false;
+        saveData();
+        updateSummary();
+      }
+    }
+
+    document.addEventListener('mouseup', stopDrag);
+    document.addEventListener('touchend', stopDrag);
+    document.addEventListener('touchcancel', stopDrag);
+
+    document.addEventListener('touchmove', (e) => {
+      if (!isDragging || mobileInteractionMode === 'scroll') return;
+      if (e.cancelable) e.preventDefault();
+      const touch = e.touches[0];
+      const target = document.elementFromPoint(touch.clientX, touch.clientY);
+      if (target) {
+        const cell = target.closest('.schedule-slot-cell');
+        if (cell) {
+          const r = parseInt(cell.dataset.row);
+          const c = parseInt(cell.dataset.slot);
+          if (!isNaN(r) && !isNaN(c)) {
+            applyCellFill(r, c);
+          }
+        }
+      }
+    }, { passive: false });
+
+    // Mode Switcher Logic (Draw vs Scroll)
+    function setInteractionMode(mode) {
+      mobileInteractionMode = mode;
+      if (mode === 'draw') {
+        modeDrawBtn.className = "px-2.5 py-1 rounded-lg bg-amber-500 text-white shadow-xs transition flex items-center gap-1 font-bold";
+        modeScrollBtn.className = "px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition flex items-center gap-1 font-semibold";
+        stickyModeText.textContent = "入力モード";
+        stickyModeToggle.className = "px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold text-xs rounded-xl transition flex items-center gap-1";
+        if (tableScrollContainer) tableScrollContainer.classList.replace('touch-scroll-area', 'touch-draw-area');
+      } else {
+        modeScrollBtn.className = "px-2.5 py-1 rounded-lg bg-slate-800 text-white shadow-xs transition flex items-center gap-1 font-bold";
+        modeDrawBtn.className = "px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition flex items-center gap-1 font-semibold";
+        stickyModeText.textContent = "移動モード";
+        stickyModeToggle.className = "px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs rounded-xl transition flex items-center gap-1";
+        if (tableScrollContainer) tableScrollContainer.classList.replace('touch-draw-area', 'touch-scroll-area');
+      }
+    }
+
+    if (modeDrawBtn) modeDrawBtn.addEventListener('click', () => setInteractionMode('draw'));
+    if (modeScrollBtn) modeScrollBtn.addEventListener('click', () => setInteractionMode('scroll'));
+    if (stickyModeToggle) {
+      stickyModeToggle.addEventListener('click', () => {
+        setInteractionMode(mobileInteractionMode === 'draw' ? 'scroll' : 'draw');
+      });
+    }
+
+    // Toggle Palette Visibility on Mobile
+    function togglePalette() {
+      if (!toolPaletteCard) return;
+      toolPaletteCard.classList.toggle('hidden');
+      if (!toolPaletteCard.classList.contains('hidden')) {
+        toolPaletteCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+
+    if (togglePaletteBtn) togglePaletteBtn.addEventListener('click', togglePalette);
+    if (stickyTogglePalette) stickyTogglePalette.addEventListener('click', togglePalette);
+
+    // Update Sticky Bar Active Tool Indicator
+    function updateStickyToolDisplay() {
+      const config = getToolConfig(selectedTool);
+      if (stickyBadgeText) stickyBadgeText.textContent = config.name;
+      if (stickyActiveBadge) {
+        stickyActiveBadge.style.backgroundColor = '#' + config.hexColor;
+        stickyActiveBadge.className = `px-3 py-1.5 rounded-xl font-extrabold text-xs flex items-center gap-1.5 text-white shadow-sm truncate`;
+      }
+    }
+
+    // Tool Selection Event Listener Update
+    toolSelectBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        toolSelectBtns.forEach(b => {
+          b.classList.remove('ring-2', 'ring-amber-400', 'ring-offset-1', 'bg-amber-500', 'text-white', 'border-amber-600');
+          b.classList.add('bg-slate-100', 'text-slate-700', 'border-slate-200');
+        });
+
+        btn.classList.remove('bg-slate-100', 'text-slate-700', 'border-slate-200');
+        btn.classList.add('bg-amber-500', 'text-white', 'border-amber-600', 'ring-2', 'ring-amber-400', 'ring-offset-1');
+
+        selectedTool = btn.dataset.tool;
+        updateStickyToolDisplay();
+      });
+    });
+
+    // Update Row Title
+    window.updateRowTitle = function(rowIndex, newTitle) {
+      rows[rowIndex].title = newTitle;
+      saveData();
+    };
+
+    // Delete Row
+    window.deleteRow = function(rowIndex) {
+      if (rows.length <= 1) {
+        return;
+      }
+      rows.splice(rowIndex, 1);
+      saveData();
+      renderTable();
+    };
+
+    // Add New Row
+    if (addRowBtn) {
+      addRowBtn.addEventListener('click', () => {
+        rows.push({
+          id: Date.now().toString(),
+          title: `作業員 ${rows.length + 1}`,
+          slots: Array(22).fill('')
+        });
+        saveData();
+        renderTable();
+      });
+    }
+
+    function updateSummary() {
+      const counts = {};
+      Object.keys(TOOL_CONFIG).forEach(key => {
+        if (key !== 'clear' && key !== '') counts[key] = 0;
+      });
+
+      rows.forEach(r => {
+        r.slots.forEach(s => {
+          if (counts[s] !== undefined) counts[s]++;
+        });
+      });
+
+      const summaryContainer = document.getElementById('summary-container');
+      if (!summaryContainer) return;
+
+      summaryContainer.innerHTML = '';
+
+      Object.keys(counts).forEach(key => {
+        const slotsCount = counts[key];
+        const hours = (slotsCount * 0.5).toFixed(1);
+        const tool = getToolConfig(key);
+
+        const card = document.createElement('div');
+        card.className = `bg-white p-3 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between ${slotsCount > 0 ? 'ring-1 ring-slate-300' : 'opacity-60'}`;
+        card.innerHTML = `
+          <div class="min-w-0 flex-1">
+            <p class="text-[11px] font-semibold text-slate-400 truncate">【${tool.name}】</p>
+            <p class="text-lg font-black mt-0.5" style="color: #${tool.hexColor}">${hours} <span class="text-xs font-normal text-slate-500">h</span></p>
+          </div>
+          <div class="w-7 h-7 rounded-lg flex items-center justify-center text-white font-bold text-[10px] shrink-0 ml-1" style="background-color: #${tool.hexColor}">
+            ${tool.label ? tool.label.substring(0, 3) : '数'}
+          </div>
+        `;
+        summaryContainer.appendChild(card);
+      });
+    }
+
+    function escapeHtml(str) {
+      return (str || '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
+      }[m]));
+    }
+
+    if (workDateInput) workDateInput.addEventListener('change', saveData);
+    if (siteNameInput) siteNameInput.addEventListener('input', saveData);
+    if (workerNameInput) workerNameInput.addEventListener('input', saveData);
+
+    // Print Button
+    if (printBtn) {
+      printBtn.addEventListener('click', () => {
+        window.print();
+      });
+    }
+
+    // Export as Image / Share via WebShare
+    if (exportImgBtn) {
+      exportImgBtn.addEventListener('click', async () => {
+        showToast('画像を生成中...');
+        const captureElement = document.getElementById('schedule-capture-area');
+        const scrollContainer = document.getElementById('table-scroll-container');
+        if (!captureElement || !scrollContainer) return;
+
+        // Save original styles & scroll state
+        const originalScrollLeft = scrollContainer.scrollLeft;
+        const originalOverflow = scrollContainer.style.overflow;
+        const originalWidth = scrollContainer.style.width;
+        const originalCaptureWidth = captureElement.style.width;
+
+        const tempElements = [];
+        try {
+          const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+          // iOS Safari has strict canvas memory limits. Use smaller scale on mobile.
+          const scaleValue = isMobile ? 1.2 : 2;
+
+          // Temporarily replace worker select/input with plain text for html2canvas
+          const workerTds = document.querySelectorAll('.worker-header-td');
+          workerTds.forEach((td, idx) => {
+            const container = td.querySelector('.flex');
+            if (container) {
+              let name = '';
+              const select = container.querySelector('select');
+              const input = container.querySelector('input[type="text"]');
+              if (select) {
+                name = select.value === '__manual__' ? '' : select.value;
+              } else if (input) {
+                name = input.value;
+              }
+              
+              if (!name && rows[idx]) {
+                name = rows[idx].title || '';
+              }
+
+              const textSpan = document.createElement('span');
+              textSpan.className = 'temp-worker-text text-xs font-bold text-slate-800 p-1.5';
+              textSpan.textContent = name || '作業員';
+              
+              container.style.display = 'none';
+              td.appendChild(textSpan);
+              
+              tempElements.push({ td, container, textSpan });
+            }
+          });
+
+          // Temporarily expand to prevent clipping
+          scrollContainer.scrollLeft = 0;
+          scrollContainer.style.overflow = 'visible';
+          scrollContainer.style.width = 'max-content';
+          captureElement.style.width = 'max-content';
+
+          const captureWidth = Math.max(captureElement.scrollWidth, captureElement.offsetWidth, 1050);
+
+          const canvas = await html2canvas(captureElement, {
+            scale: scaleValue,
+            backgroundColor: '#ffffff',
+            useCORS: true,
+            width: captureWidth,
+            windowWidth: captureWidth + 100,
+            logging: true
+          });
+
+          const site = siteNameInput ? (siteNameInput.value || '現場') : '現場';
+          const date = workDateInput ? (workDateInput.value || today) : today;
+          const fileName = sanitizeFileName(`作業工程表_${site}_${date}`) + '.png';
+
+          const dataUrl = canvas.toDataURL('image/png');
+
+          if (isMobile) {
+            // Mobile (iOS/Android): Open preview modal for secure long-press save
+            openImagePreview(dataUrl);
+            showToast('プレビューを表示しました。画像を長押しして保存してください。');
+          } else {
+            // PC: Force automatic browser download
+            const link = document.createElement('a');
+            link.download = fileName;
+            link.href = dataUrl;
+            link.click();
+            showToast('画像を保存しました');
+          }
+        } catch (e) {
+          console.error(e);
+          alert('画像生成エラーが発生しました:\n' + e.toString() + '\n\n詳細: ' + (e.message || 'なし'));
+          showToast('画像生成に失敗しました');
+        } finally {
+          // Restore worker cells
+          tempElements.forEach(item => {
+            if (item.textSpan && item.textSpan.parentNode) {
+              item.textSpan.parentNode.removeChild(item.textSpan);
+            }
+            if (item.container) {
+              item.container.style.display = 'flex';
+            }
+          });
+
+          // Guaranteed restoration of styles and exact scroll position
+          scrollContainer.style.overflow = originalOverflow;
+          scrollContainer.style.width = originalWidth;
+          captureElement.style.width = originalCaptureWidth;
+          scrollContainer.scrollLeft = originalScrollLeft;
+          // Apply scroll restoration twice to prevent engine frame dropping
+          setTimeout(() => {
+            scrollContainer.scrollLeft = originalScrollLeft;
+          }, 60);
+        }
+      });
+    }
+
+    // Copy Schedule as Formatted Text (For LINE / Chatwork)
+    if (copyTextBtn) {
+      copyTextBtn.addEventListener('click', () => {
+        const site = siteNameInput ? (siteNameInput.value || '未設定') : '未設定';
+        const date = workDateInput ? (workDateInput.value || today) : today;
+        const worker = workerNameInput ? (workerNameInput.value || '-') : '-';
+
+        let textOutput = `📋 【作業工程表】\n📅 日付: ${date}\n🏢 現場: ${site}\n👤 作成: ${worker}\n------------------\n`;
+
+        let hasData = false;
+        rows.forEach(r => {
+          let currentTool = '';
+          let startTime = '';
+          let blocks = [];
+
+          r.slots.forEach((slotKey, idx) => {
+            if (slotKey !== currentTool) {
+              if (currentTool && currentTool !== 'clear') {
+                const toolName = getToolConfig(currentTool).name;
+                const endTime = TIME_SLOTS[idx] || '19:00';
+                blocks.push(`${startTime}〜${endTime}: ${toolName}`);
+              }
+              currentTool = slotKey;
+              startTime = TIME_SLOTS[idx];
+            }
+          });
+
+          if (currentTool && currentTool !== 'clear') {
+            const toolName = getToolConfig(currentTool).name;
+            blocks.push(`${startTime}〜19:00: ${toolName}`);
+          }
+
+          if (blocks.length > 0) {
+            hasData = true;
+            textOutput += `\n👤 【${r.title || '作業者'}】\n` + blocks.map(b => `  ・${b}`).join('\n') + '\n';
+          }
+        });
+
+        if (!hasData) {
+          textOutput += '\n※ 入力された作業予定はありません';
+        }
+
+        // Copy to clipboard using modern helper
+        copyToClipboard(textOutput).then(success => {
+          if (success) {
+            showToast('LINE用テキストをコピーしました！');
+          } else {
+            showToast('コピーに失敗しました');
+          }
+        });
+      });
+    }
+
+    // Reset Table Data
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        rows.forEach(r => r.slots = Array(22).fill(''));
+        saveData();
+        renderTable();
+      });
+    }
+
+    if (exportExcelBtn) {
+      exportExcelBtn.addEventListener('click', () => {
+        const site = siteNameInput ? (siteNameInput.value || '未設定') : '未設定';
+        const date = workDateInput ? (workDateInput.value || today) : today;
+        const worker = workerNameInput ? (workerNameInput.value || '-') : '-';
+
+        const excelData = [];
+        excelData.push(['作業工程表']);
+        excelData.push([`作業日付: ${date}`, `現場名: ${site}`, `作成者: ${worker}`]);
+        excelData.push([]);
+
+        // Time slot header
+        const headerRow = ['作業者名'];
+        TIME_SLOTS.forEach(time => headerRow.push(time));
+        excelData.push(headerRow);
+
+        // Rows
+        rows.forEach(r => {
+          const rowData = [r.title];
+          r.slots.forEach(slotKey => {
+            const tool = getToolConfig(slotKey);
+            rowData.push(tool.label || '');
+          });
+          excelData.push(rowData);
+        });
+
+        excelData.push([]);
+        excelData.push(['集計（合計稼働時間）']);
+        Object.keys(TOOL_CONFIG).forEach(key => {
+          if (key === 'clear' || key === '') return;
+          const tool = getToolConfig(key);
+          const total = (rows.reduce((acc, r) => acc + r.slots.filter(s => s === key).length, 0) * 0.5).toFixed(1);
+          excelData.push([`【${tool.name}】合計`, `${total} 時間`]);
+        });
+
+        const worksheet = XLSX.utils.aoa_to_sheet(excelData);
+        worksheet['!cols'] = [{ wch: 18 }];
+        for (let i = 0; i < 22; i++) {
+          worksheet['!cols'].push({ wch: 8 });
+        }
+
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, '作業工程表');
+
+        const fileName = sanitizeFileName(`作業工程表_${site.replace(/\s+/g, '_')}_${date}`) + '.xlsx';
+        XLSX.writeFile(workbook, fileName);
+      });
+    }
+
+    // Image Preview Modal Controls
+    function openImagePreview(dataUrl) {
+      const imagePreviewModal = document.getElementById('image-preview-modal');
+      const imagePreviewContent = document.getElementById('image-preview-content');
+      const previewImageElement = document.getElementById('preview-image-element');
+      
+      if (!imagePreviewModal || !previewImageElement || !imagePreviewContent) {
+        alert("画像の表示用ポップアップが見つかりません。HTMLパース順序にエラーがあります。");
+        return;
+      }
+      previewImageElement.src = dataUrl;
+      imagePreviewModal.classList.remove('hidden');
+      
+      setTimeout(() => {
+        imagePreviewContent.classList.remove('scale-95', 'opacity-0');
+        imagePreviewContent.classList.add('scale-100', 'opacity-100');
+        if (window.lucide) lucide.createIcons();
+      }, 10);
+    }
+
+    function closeImagePreview() {
+      const imagePreviewModal = document.getElementById('image-preview-modal');
+      const imagePreviewContent = document.getElementById('image-preview-content');
+      if (!imagePreviewModal || !imagePreviewContent) return;
+      
+      imagePreviewContent.classList.remove('scale-100', 'opacity-100');
+      imagePreviewContent.classList.add('scale-95', 'opacity-0');
+      setTimeout(() => {
+        imagePreviewModal.classList.add('hidden');
+      }, 300);
+    }
+
+    // Initial Render on window load
+    window.addEventListener('DOMContentLoaded', () => {
+      if (workDateInput) workDateInput.value = localStorage.getItem('floor_schedule_date') || today;
+      if (siteNameInput) siteNameInput.value = localStorage.getItem('floor_schedule_site') || '';
+      if (workerNameInput) workerNameInput.value = localStorage.getItem('floor_schedule_worker') || '';
+      renderTable();
+
+      // Bind modal event listeners after DOM is fully constructed
+      const closePreviewBtn = document.getElementById('close-preview-btn');
+      const imagePreviewModal = document.getElementById('image-preview-modal');
+      
+      if (closePreviewBtn) {
+        closePreviewBtn.addEventListener('click', closeImagePreview);
+      }
+      if (imagePreviewModal) {
+        imagePreviewModal.addEventListener('click', (e) => {
+          if (e.target === imagePreviewModal) {
+            closeImagePreview();
+          }
+        });
+      }
+    });
+  </script>
+
+  <!-- Image Preview Modal for Mobile Long-press Save -->
+  <div id="image-preview-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex flex-col items-center justify-center p-4 hidden no-print">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-4 shadow-2xl flex flex-col gap-3 transition-all transform scale-95 opacity-0 duration-300" id="image-preview-content">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+        <h3 class="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+          <i data-lucide="image" class="w-4 h-4 text-purple-500"></i>
+          画像を長押しして保存
+        </h3>
+        <button id="close-preview-btn" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg transition" title="閉じる">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <p class="text-xs text-slate-500 font-medium leading-relaxed bg-amber-50 text-amber-800 p-2.5 rounded-xl border border-amber-100">
+        💡 <strong>iPhone保存方法:</strong> 画像を<strong>長押し（ロングタップ）</strong>し、メニューから<strong>「写真に追加」</strong>または<strong>「共有」</strong>を選択してください。
+      </p>
+      <div class="overflow-y-auto max-h-[60vh] rounded-xl border border-slate-100 bg-slate-50 p-2 flex justify-center">
+        <img id="preview-image-element" src="" alt="作業工程表プレビュー" class="max-w-full h-auto rounded-lg shadow-sm">
+      </div>
+    </div>
+  </div>
+</body>
+</html>
