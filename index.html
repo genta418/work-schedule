@@ -1004,12 +1004,14 @@
 
           const dataUrl = canvas.toDataURL('image/png');
 
-          if (isMobile) {
-            // Mobile (iOS/Android): Open preview modal for secure long-press save
+          const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+          if (isIOS) {
+            // Mobile iOS (iPhone/iPad): Open preview modal for secure long-press save
             openImagePreview(dataUrl);
             showToast('プレビューを表示しました。画像を長押しして保存してください。');
           } else {
-            // PC: Force automatic browser download
+            // PC & Android: Force automatic browser download (Highly reliable)
             const link = document.createElement('a');
             link.download = fileName;
             link.href = dataUrl;
